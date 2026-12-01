@@ -1,0 +1,5 @@
+{
+  "deploy": {
+    "startCommand": "sh /app/start.sh"
+  }
+}
