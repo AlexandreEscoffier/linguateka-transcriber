@@ -89,7 +89,7 @@ def review_senses(body: SenseReviewRequest):
                 "Utilise la traduction et le contexte. Fusionne synonymes et descriptions "
                 "plus ou moins détaillées du même emploi, par exemple w préposition et "
                 "w préposition indiquant le lieu ou le temps si les contextes concordent. "
-                "Garde les vrais sens distincts. Réponds avec un objet groups contenant "
+                "Garde les vrais sens distincts. Réponds avec un objet JSON dont la clé groups contient "
                 "des listes d'indices à partir de zéro, couvrant chaque indice exactement "
                 "une fois. Place en tête de chaque groupe la meilleure traduction."
             )},
