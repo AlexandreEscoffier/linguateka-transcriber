@@ -71,3 +71,40 @@ def vocabulary(body: VocabularyRequest):
                    for entry in entries for key in ("lemma", "french", "lemma_french", "explanation"))):
         raise HTTPException(502, "Incomplete vocabulary response")
     return {"entries": entries}
+
+
+class SenseReviewRequest(BaseModel):
+    lemma: str = Field(min_length=1, max_length=300)
+    variants: list[dict[str, str]] = Field(min_length=2, max_length=40)
+
+
+@router.post("/vocabulary/review")
+def review_senses(body: SenseReviewRequest):
+    result = OpenAI().chat.completions.create(
+        model="gpt-4.1-mini",
+        response_format={"type": "json_object"},
+        messages=[
+            {"role": "system", "content": (
+                "Regroupe les variantes du même lemme qui enseignent le même sens. "
+                "Utilise la traduction et le contexte. Fusionne synonymes et descriptions "
+                "plus ou moins détaillées du même emploi, par exemple w préposition et "
+                "w préposition indiquant le lieu ou le temps si les contextes concordent. "
+                "Garde les vrais sens distincts. Réponds avec un objet groups contenant "
+                "des listes d'indices à partir de zéro, couvrant chaque indice exactement "
+                "une fois. Place en tête de chaque groupe la meilleure traduction."
+            )},
+            {"role": "user", "content": body.model_dump_json()},
+        ],
+    )
+    try:
+        groups = json.loads(result.choices[0].message.content or "{}")["groups"]
+        if not isinstance(groups, list) or not all(
+            isinstance(group, list) and group and all(type(i) is int for i in group)
+            for group in groups
+        ):
+            raise ValueError()
+        if sorted(i for group in groups for i in group) != list(range(len(body.variants))):
+            raise ValueError()
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(502, "Relecture des sens incomplète.")
+    return {"groups": groups}
