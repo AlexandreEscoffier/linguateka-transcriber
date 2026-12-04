@@ -74,6 +74,7 @@ def vocabulary(body: VocabularyRequest):
 
 
 class SenseReviewRequest(BaseModel):
+    language: str = ""
     lemma: str = Field(min_length=1, max_length=300)
     variants: list[dict[str, str]] = Field(min_length=2, max_length=40)
 
@@ -89,6 +90,10 @@ def review_senses(body: SenseReviewRequest):
                 "Utilise la traduction et le contexte. Fusionne synonymes et descriptions "
                 "plus ou moins détaillées du même emploi, par exemple w préposition et "
                 "w préposition indiquant le lieu ou le temps si les contextes concordent. "
+                "Judge each occurrence in the SOURCE language using its actual form and sentence. "
+                "French glosses are hypotheses and can contain incorrect grammatical labels. "
+                "Merge differences of gender, number, case or conjugation for the same lexical sense. "
+                "Keep genuinely different meanings and grammatical roles supported by the source. "
                 "Garde les vrais sens distincts. Réponds avec un objet JSON dont la clé groups contient "
                 "des listes d'indices à partir de zéro, couvrant chaque indice exactement "
                 "une fois. Place en tête de chaque groupe la meilleure traduction."
