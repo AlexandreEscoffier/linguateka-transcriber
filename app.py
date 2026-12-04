@@ -6,7 +6,7 @@ import json
 import requests
 from yt_dlp_journal import run_logged
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from pathlib import Path
 from openai import OpenAI
@@ -74,6 +74,10 @@ class TranscribeResponse(BaseModel):
 class TranslateRequest(BaseModel):
     text: str
     targets: list[str]
+
+
+class CueTranslationRequest(TranslateRequest):
+    dialogue: str
 
 
 class TranslateResponse(BaseModel):
@@ -241,7 +245,7 @@ def transcribe_with_diarization(video_path: Path) -> tuple[str, list[dict]]:
     return "\n".join(lines), segments
 
 
-def translate_text_with_openai(text: str, targets: list[str]) -> dict[str, str]:
+def translate_text_with_openai(text: str, targets: list[str], dialogue: str = "") -> dict[str, str]:
     translations: dict[str, str] = {}
 
     for code in targets:
@@ -258,15 +262,18 @@ def translate_text_with_openai(text: str, targets: list[str]) -> dict[str, str]:
                     "role": "system",
                     "content": (
                         "You are a professional translator. "
-                        "You translate text precisely while keeping the meaning natural."
+                        "You translate text precisely while keeping the meaning natural. "
+                        "When given dialogue, translate only the target utterance. Resolve pronouns, ellipsis, "
+                        "occupations, idioms and register using the surrounding conversation. Keep speakers "
+                        "and family relationships consistent. Preserve ambiguity if the dialogue is inconclusive."
                     ),
                 },
                 {
                     "role": "user",
                     "content": (
                         f"Translate the following text into {lang_label}. "
-                        "Only answer with the translated text, nothing else.\n\n"
-                        f"{text}"
+                        "Only answer with the translated text, nothing else.\n\n" +
+                        (json.dumps({"dialogue": dialogue, "target_utterance": text}, ensure_ascii=False) if dialogue else text)
                     ),
                 },
             ],
@@ -389,6 +396,39 @@ async def transcribe_instagram(body: TranscribeRequest):
             pass
 
 
+@app.post("/transcribe-file", response_model=TranscribeResponse)
+def transcribe_file(file: UploadFile):
+    from tempfile import TemporaryDirectory
+
+    suffix = Path(file.filename or "").suffix.lower()
+    formats = {".mp3": "mp3", ".wav": "wav", ".m4a": "mov", ".mp4": "mov"}
+    if suffix not in formats:
+        raise HTTPException(415, "unsupported_audio_format")
+    limit = 64 * 1024 * 1024
+    if file.size is not None and file.size > limit:
+        raise HTTPException(413, "file_too_large")
+    with TemporaryDirectory(prefix="linguateka-import-") as directory:
+        path = Path(directory) / ("source" + suffix)
+        size = 0
+        with path.open("wb") as target:
+            while chunk := file.file.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, "file_too_large")
+                target.write(chunk)
+        try:
+            return transcribe_with_elevenlabs(path, detect_language=True, input_format=formats[suffix])
+        except RuntimeError as error:
+            if str(error) == "source_audio_unreadable":
+                raise HTTPException(422, "source_audio_unreadable") from error
+            raise HTTPException(502, "transcription_provider_error") from error
+
+
+@app.post("/translate-cue", response_model=TranslateResponse)
+async def translate_cue(body: CueTranslationRequest):
+    return await translate(body)
+
+
 @app.post("/translate", response_model=TranslateResponse)
 async def translate(body: TranslateRequest):
     start_time = time.time()
@@ -409,7 +449,7 @@ async def translate(body: TranslateRequest):
                 detail="No valid target languages provided."
             )
 
-        translations = translate_text_with_openai(body.text, allowed)
+        translations = translate_text_with_openai(body.text, allowed, body.dialogue if isinstance(body, CueTranslationRequest) else "")
         return TranslateResponse(translations=translations)
 
     except HTTPException as e:
@@ -673,7 +713,7 @@ def transcribe_with_assemblyai(video_path: Path):
 
 
 
-def transcribe_with_elevenlabs(video_path: Path, *, detect_language: bool = False):
+def transcribe_with_elevenlabs(video_path: Path, *, detect_language: bool = False, input_format: str | None = None):
     from tempfile import TemporaryDirectory
     from imageio_ffmpeg import get_ffmpeg_exe
     import wave
@@ -702,7 +742,9 @@ def transcribe_with_elevenlabs(video_path: Path, *, detect_language: bool = Fals
     with TemporaryDirectory(prefix="linguateka-audio-") as directory:
         audio_path = Path(directory) / "audio.wav"
         conversion = subprocess.run(
-            [get_ffmpeg_exe(), "-nostdin", "-v", "error", "-i", str(video_path),
+            [get_ffmpeg_exe(), "-nostdin", "-v", "error",
+             *(["-protocol_whitelist", "file,pipe", "-f", input_format] if input_format else []),
+             "-i", str(video_path),
              "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000",
              "-c:a", "pcm_s16le", str(audio_path)],
             capture_output=True, timeout=90,
