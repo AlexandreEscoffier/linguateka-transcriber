@@ -81,9 +81,20 @@ class SenseReviewRequest(BaseModel):
 
 @router.post("/vocabulary/review")
 def review_senses(body: SenseReviewRequest):
+    variants = {f"v{i}": variant for i, variant in enumerate(body.variants)}
+    keys = list(variants)
+    schema = {
+        "type": "object",
+        "$defs": {"representative": {"type": "string", "enum": keys}},
+        "properties": {key: {"$ref": "#/$defs/representative"} for key in keys},
+        "required": keys,
+        "additionalProperties": False,
+    }
     result = OpenAI().chat.completions.create(
         model="gpt-4.1-mini",
-        response_format={"type": "json_object"},
+        response_format={"type": "json_schema", "json_schema": {
+            "name": "sense_assignments", "strict": True, "schema": schema,
+        }},
         messages=[
             {"role": "system", "content": (
                 "Regroupe les variantes du même lemme qui enseignent le même sens. "
@@ -94,22 +105,25 @@ def review_senses(body: SenseReviewRequest):
                 "French glosses are hypotheses and can contain incorrect grammatical labels. "
                 "Merge differences of gender, number, case or conjugation for the same lexical sense. "
                 "Keep genuinely different meanings and grammatical roles supported by the source. "
-                "Garde les vrais sens distincts. Réponds avec un objet JSON dont la clé groups contient "
-                "des listes d'indices à partir de zéro, couvrant chaque indice exactement "
-                "une fois. Place en tête de chaque groupe la meilleure traduction."
+                "Pour chaque variante identifiée par une clé vN, donne la clé de la variante "
+                "qui traduit le mieux son sens. Les variantes équivalentes doivent toutes "
+                "utiliser la même clé représentative. Une variante isolée utilise sa propre clé."
             )},
-            {"role": "user", "content": body.model_dump_json()},
+            {"role": "user", "content": json.dumps({"language": body.language, "lemma": body.lemma, "variants": variants}, ensure_ascii=False)},
         ],
     )
     try:
-        groups = json.loads(result.choices[0].message.content or "{}")["groups"]
-        if not isinstance(groups, list) or not all(
-            isinstance(group, list) and group and all(type(i) is int for i in group)
-            for group in groups
-        ):
+        assignments = json.loads(result.choices[0].message.content or "{}")
+        if not isinstance(assignments, dict) or set(assignments) != set(keys):
             raise ValueError()
-        if sorted(i for group in groups for i in group) != list(range(len(body.variants))):
-            raise ValueError()
+        buckets: dict[str, list[int]] = {}
+        for index, key in enumerate(keys):
+            representative = assignments[key]
+            if representative not in variants:
+                raise ValueError()
+            buckets.setdefault(representative, []).append(index)
+        groups = [sorted(members, key=lambda i: keys[i] != representative)
+                  for representative, members in buckets.items()]
     except (ValueError, KeyError, TypeError):
         raise HTTPException(502, "Relecture des sens incomplète.")
     return {"groups": groups}
