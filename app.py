@@ -265,7 +265,14 @@ def translate_text_with_openai(text: str, targets: list[str], dialogue: str = ""
                         "You translate text precisely while keeping the meaning natural. "
                         "When given dialogue, translate only the target utterance. Resolve pronouns, ellipsis, "
                         "occupations, idioms and register using the surrounding conversation. Keep speakers "
-                        "and family relationships consistent. Preserve ambiguity if the dialogue is inconclusive."
+                        "and family relationships consistent. Before choosing gendered words, identify who "
+                        "is speaking, who is addressed, and who the utterance describes. For a short answer "
+                        "or an omitted subject, carry forward the referent established by the question and "
+                        "previous turns until the dialogue changes it. Agree job titles, adjectives and pronouns "
+                        "with that referent. A speaker or addressee name is not evidence of a third party's "
+                        "gender. For example, when a daughter answers a question about her father's job, "
+                        "both the occupation and any later pronoun describing him refer to her father. "
+                        "If gender is genuinely unresolved, prefer a natural neutral rendering."
                     ),
                 },
                 {
