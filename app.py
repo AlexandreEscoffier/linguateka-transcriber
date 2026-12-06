@@ -1,3 +1,4 @@
+from typing import Literal
 import asyncio
 import time
 import subprocess
@@ -52,6 +53,7 @@ DOWNLOAD_DIR.mkdir(exist_ok=True)
 class TranscribeRequest(BaseModel):
     url: str
     detect_language: bool = False
+    audio_route: Literal["auto", "railway", "relay"] = "auto"
 
 
 class WordTimestamp(BaseModel):
@@ -336,15 +338,25 @@ async def transcribe_instagram(body: TranscribeRequest):
         # 1. Mesurer le téléchargement
         download_start = time.perf_counter()
 
-        try:
-            video_path = await asyncio.to_thread(download_instagram_video, body.url)
-        except (RuntimeError, FileNotFoundError) as download_error:
+        if body.audio_route == "relay":
             if TRANSCRIPTION_PROVIDER != "elevenlabs":
-                raise
+                raise HTTPException(503, "relay_unavailable")
             video_path = await recover_audio(body.url)
             if video_path is None:
-                raise download_error
+                raise HTTPException(503, "relay_unavailable")
             relayed = True
+        else:
+            try:
+                video_path = await asyncio.to_thread(download_instagram_video, body.url)
+            except (RuntimeError, FileNotFoundError) as download_error:
+                if body.audio_route == "railway":
+                    raise HTTPException(502, "railway_audio_failed") from download_error
+                if TRANSCRIPTION_PROVIDER != "elevenlabs":
+                    raise
+                video_path = await recover_audio(body.url)
+                if video_path is None:
+                    raise download_error
+                relayed = True
 
         download_duration = time.perf_counter() - download_start
 
