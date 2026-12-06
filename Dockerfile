@@ -5,5 +5,5 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && deno --version && python -c "from importlib.metadata import version; print('yt-dlp-ejs', version('yt-dlp-ejs'))"
 
-COPY app.py lesson_vocabulary.py yt_dlp_journal.py start.sh ./
+COPY app.py lesson_vocabulary.py yt_dlp_journal.py home_relay.py start.sh ./
 CMD ["sh", "/app/start.sh"]

@@ -1,3 +1,4 @@
+import asyncio
 import time
 import subprocess
 import uuid
@@ -5,6 +6,7 @@ import os
 import json
 import requests
 from yt_dlp_journal import run_logged
+from home_relay import recover_audio, router as home_relay_router
 
 from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -14,6 +16,7 @@ from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_
 from starlette.responses import Response
 
 app = FastAPI()
+app.include_router(home_relay_router)
 
 # -------------------------
 # PROMETHEUS METRICS
@@ -322,6 +325,7 @@ async def transcribe_instagram(body: TranscribeRequest):
     start_time = time.time()
     status_code = "200"
     video_path: Path | None = None
+    relayed = False
 
     try:
         if not body.url.strip():
@@ -332,7 +336,15 @@ async def transcribe_instagram(body: TranscribeRequest):
         # 1. Mesurer le téléchargement
         download_start = time.perf_counter()
 
-        video_path = download_instagram_video(body.url)
+        try:
+            video_path = await asyncio.to_thread(download_instagram_video, body.url)
+        except (RuntimeError, FileNotFoundError) as download_error:
+            if TRANSCRIPTION_PROVIDER != "elevenlabs":
+                raise
+            video_path = await recover_audio(body.url)
+            if video_path is None:
+                raise download_error
+            relayed = True
 
         download_duration = time.perf_counter() - download_start
 
@@ -347,12 +359,15 @@ async def transcribe_instagram(body: TranscribeRequest):
 
         transcription_start = time.perf_counter()
         language_code = None
-        if body.detect_language and TRANSCRIPTION_PROVIDER == "elevenlabs":
-            result = transcribe_with_elevenlabs(video_path, detect_language=True)
+        if TRANSCRIPTION_PROVIDER == "elevenlabs" and (body.detect_language or relayed):
+            result = await asyncio.to_thread(
+                transcribe_with_elevenlabs, video_path, detect_language=body.detect_language,
+                input_format="mp3" if relayed else None,
+            )
             transcript_text, segs = result["transcript"], result["segments"]
             language_code = result.get("language_code")
         else:
-            transcript_text, segs = transcribe_video(video_path)
+            transcript_text, segs = await asyncio.to_thread(transcribe_video, video_path)
         transcription_duration = time.perf_counter() - transcription_start
 
         print(
@@ -399,6 +414,8 @@ async def transcribe_instagram(body: TranscribeRequest):
         try:
             if video_path and video_path.exists():
                 video_path.unlink()
+            if relayed and video_path is not None:
+                video_path.parent.rmdir()
         except Exception:
             pass
 
