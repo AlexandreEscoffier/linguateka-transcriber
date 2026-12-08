@@ -18,6 +18,8 @@ from starlette.responses import Response
 
 app = FastAPI()
 app.include_router(home_relay_router)
+from community import router as community_router
+app.include_router(community_router)
 
 # -------------------------
 # PROMETHEUS METRICS
